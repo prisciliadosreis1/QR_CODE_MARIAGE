@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Contrôle des entrées – Mariage</title>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    *{box-sizing:border-box} body{margin:0;padding:20px 14px;font-family:Arial,sans-serif;background:#f8f0e9;color:#49352d}
+    main{max-width:520px;margin:18px auto;background:#fff;padding:24px 18px;border-radius:18px;box-shadow:0 4px 18px #00000012}
+    h1{color:#a45e45;text-align:center;font-size:25px} p{text-align:center}
+    input,button{width:100%;padding:14px;margin:8px 0;border-radius:9px;font-size:16px}
+    input{border:1px solid #ccc}button{border:0;background:#a45e45;color:white;font-weight:bold}
+    button:disabled{opacity:.55} #reader{width:100%;margin:18px auto}
+    #result{padding:14px;border-radius:9px;margin-top:14px;text-align:center;font-weight:bold;background:#f2eee9}
+    .ok{background:#d9f2df!important;color:#17632b}.err{background:#f8dddd!important;color:#a00000}
+    .small{font-size:13px;color:#6b625d}
+  </style>
+</head>
+<body>
+<main>
+  <h1>Contrôle des entrées</h1>
+  <p>Accès réservé aux organisateurs.</p>
+  <input id="pin" type="password" placeholder="Code organisateur" autocomplete="off">
+  <button id="start">Accéder au scanner</button>
+  <div id="reader" hidden></div>
+  <div id="result">En attente de connexion.</div>
+  <button id="resume" hidden>Scanner un autre QR Code</button>
+  <p class="small">Autorise l'accès à la caméra lorsque le navigateur le demande.</p>
+</main>
+<script>
+const resultBox=document.getElementById("result");
+const startButton=document.getElementById("start");
+const resumeButton=document.getElementById("resume");
+let scanner=null, pin="", busy=false, paused=false;
+
+function show(message,kind=""){
+  resultBox.textContent=message;
+  resultBox.className=kind;
+}
+function extractToken(text){
+  try{
+    const url=new URL(text);
+    return url.searchParams.get("token")||"";
+  }catch(_){return "";}
+}
+async function startScanner(){
+  pin=document.getElementById("pin").value.trim();
+  if(!pin){show("Saisis le code organisateur.","err");return;}
+  if(typeof Html5Qrcode==="undefined"){show("Le module de lecture QR ne s'est pas chargé. Vérifie Internet.","err");return;}
+  startButton.disabled=true;
+  document.getElementById("reader").hidden=false;
+  try{
+    scanner=new Html5Qrcode("reader");
+    await scanner.start({facingMode:"environment"},{fps:10,qrbox:{width:240,height:240}},onScan,()=>{});
+    show("Scanner prêt. Présente un QR Code.","ok");
+  }catch(err){
+    show("Impossible d'ouvrir la caméra. Vérifie l'autorisation caméra et ouvre ce site en HTTPS. "+(err.message||""),"err");
+    startButton.disabled=false;
+  }
+}
+async function onScan(decodedText){
+  if(busy)return;
+  busy=true;
+  try{await scanner.pause(true);paused=true;}catch(_){}
+  const token=extractToken(decodedText);
+  if(!token){show("QR Code non reconnu : ce n'est pas un lien d'invitation valide.","err");resumeButton.hidden=false;return;}
+  show("Vérification de l'invitation…");
+  try{
+    const response=await fetch("/.netlify/functions/valider",{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({token,code:pin})
+    });
+    const data=await response.json();
+    if(data.ok)show("ENTRÉE AUTORISÉE : "+data.prenom+" "+data.nom,"ok");
+    else show(data.message||"Entrée refusée.","err");
+  }catch(err){
+    show("Impossible de joindre le serveur de validation. Vérifie la connexion Internet.","err");
+  }
+  resumeButton.hidden=false;
+}
+async function resumeScanner(){
+  if(!scanner||!paused)return;
+  try{
+    busy=false;paused=false;resumeButton.hidden=true;
+    await scanner.resume();
+    show("Scanner prêt. Présente un QR Code.","ok");
+  }catch(err){show("Impossible de relancer le scanner. Recharge la page.","err");}
+}
+startButton.addEventListener("click",startScanner);
+resumeButton.addEventListener("click",resumeScanner);
+</script>
+</body>
+</html>
